@@ -112,14 +112,14 @@
 
 ---
 
-## M6：Windows Shell 集成、文件存储、网络/定时与图形感知（ADR B1：5 / B1：8 / B4：1–3）
+## M6：Windows Shell 集成、文件存储、网络/定时与图形感知（ADR B1：5 / B1：8 / B4：1–4）：已完成
 
-目标：打通桌面应用与 Windows Shell 深度融合、规范克制的只读资产与真实磁盘路径存储体系，同时补齐 TS 侧定时器与网络基础能力，以及面向低配/无驱环境的图形能力感知与渐进降级。施工清单见 [m6.md](m6.md)。
+目标：打通桌面应用与 Windows Shell 深度融合、规范克制的只读资产与真实磁盘路径存储体系，同时补齐 TS 侧定时器与网络基础能力，以及面向低配/无驱环境的图形能力感知与渐进降级。施工清单与实测笔记见 [m6.md](m6.md)。
 
 范围：
 - **Windows Shell 集成**：App 级隐藏顶层 `HWND`（`WS_EX_TOOLWINDOW`）、`<TrayIcon>`（稳定 `NIF_GUID` 与 `TaskbarCreated` 重建）、双轨 `<SystemTrayMenu>`（原生 `HMENU`）与 `<CustomTrayMenu>`（自绘浮窗 + `&menuHandle.dismiss()`）、`<Window>` `ITaskbarList3` 进度/角标/7 槽缩略图按钮、单活跃 `<MediaSession>`（SMTC）、`LaunchRequestKey` 冷启动与单实例 IPC 热唤醒（`<App :onSecondInstance>`）、Jump List、关机拦截。
 - **资产与文件存储**：TS `assets.exists` 补齐与宿主只读资产直读接口；`@canton/framework/fs`（`SHGetKnownFolderPath` 用户标准目录、`dataDir`/`tempDir` 透明重定位、后台线程池异步文件 I/O 与可选 `atomic` 原子写）。
-- **图形能力感知与 WARP 无损瘦身（ADR B4：1）**：专注 D3D11 单后端不自建软渲染；`<App>` 顶层通过 `GraphicsEnvironmentKey` 响应式 `provide` 渲染器与系统桌面偏好（适配设备重建与系统设置变更，支持子树覆写）；底层管线保持完整能力不静默硬砍；`@canton/kyant-glass` 感知 `GraphicsEnvironmentKey` 在 `reduced` 档主动降级；`d3d11::Renderer` 在软件渲染态下无损收紧空闲离屏 RT 池回收与图集按需扩容。
+- **图形能力感知与 WARP 无损瘦身（ADR B4：1）**：专注 D3D11 单后端、不自建软渲染；`<App>` 顶层通过 `GraphicsEnvironmentKey` 响应式 `provide` 渲染器与系统桌面偏好（适配设备重建与系统设置变更，支持子树覆写）；底层管线保持完整能力不静默硬砍；`@canton/kyant-glass` 感知 `GraphicsEnvironmentKey` 在 `reduced` 档主动降级；`d3d11::Renderer` 在软件渲染态下无损收紧空闲离屏 RT 池回收与图集按需扩容。
 - **定时器与取消原语（ADR B4：2，TS 侧）**：宿主事件循环原生定时队列（HMR 重载自动清空），向 `globalThis` 挂载 `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`/`queueMicrotask` 与轻量 `AbortController`/`AbortSignal`；`@canton/framework` 导出作用域感知的 `useTimeout`/`useInterval` 与非阻塞 `delay(ms, signal?)`。
 - **网络 API（ADR B4：3，TS 侧）**：`@canton/framework/net`，基于 Windows 原生 WinHTTP 与后台 I/O 线程池提供 `request`/`http` 快捷方法（含 `query`/`json`/超时/大小上限/代理/重定向/`AbortSignal` 取消与同步读取响应体）、大文件流式直落盘 `downloadFile`（临时文件原子替换 + 节流进度）与结构化 `NetError`。
 
@@ -194,8 +194,14 @@ Demo 建立与总验收：
   - **语法与运行边界**：局部脚本禁止顶层 `import`；多层嵌套的词法父子以模板树为准；需处理 Live HMR 下按局部作用域身份的状态保留。
 - **当前取舍**：纯属 `.cta` 编译器层增强，与现有运行时、窗口和 Shell 契约正交。暂不纳入首阶段，现阶段通过拆分子 Arrangable 或模板传参解决，待真实业务写感积累后再评估单开 ADR 推进。
 
+## UI 字节码跨架构复用
+
+- **目标**　用预编译的 `canton_ui_bytecode` 构建一次 `ui.zip`。Windows x64 和 ARM64 各用对应的预编译宿主，共用同一份 ZIP。纯 TS 项目构建 UI 时无需 C++ 工具链。
+- **兼容性设想**　将清单里基于 `qjs` 库产物哈希的 `engine` 换成 `bytecodeAbi`，由锁定的 QuickJS-NG commit 和影响字节码读写的配置生成。编译工具与官方宿主共用同一标识，本地修改过的 QuickJS 使用独立标识。`framework` 和 `protocol` 继续单独校验。第一版在 QuickJS 升级后重新编译 `.cbc`。
+- **验证**　用 Windows x64 和 QEMU 中的 Linux ARM64 QuickJS 编译器生成了逐字节相同的 `window-interaction` 字节码。正式验收用同一个 `ui.zip` 分别搭配 Windows x64 和 ARM64 的预编译宿主，确认两边都能呈现首帧。
+
 ## 非 Windows 环境开发与编译
 
 - 考虑以后让非 Win 环境能开发、编译，但调试和使用产物仍需要 Win 环境。当前只支持在 Windows 上开发，产物只面向 Windows。
-- **已知约束**：`.cbc` 字节码靠 `QuickJsBuildIdentity`（`qjs` 产物哈希）与宿主绑定，非 Win 编出的字节码工具身份必然不同；需要改成按源码与编译参数计算的身份，或改由宿主自己编译字节码。
+- 非 Windows 上生成 `.cbc` 的兼容性依赖[跨架构字节码方案](#ui-字节码跨架构复用)，届时再验证各构建平台生成的包能否由 Windows 宿主加载。
 - **可行形态**：非 Win 机器只跑 CLI 与 Vite DevServer，Win 虚拟机或真机上的 Dev 宿主经 `CANTON_DEV_*` 注入的 Live 地址远端连入热更新；`native/` 扩展的交叉编译不作承诺。
